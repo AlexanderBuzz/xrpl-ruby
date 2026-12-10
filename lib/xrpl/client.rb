@@ -466,23 +466,43 @@ module XRPL
     end
 
     def calculate_fee(tx, signers_count, batch_signatures = 0)
+      open_fee, reference_fee = fee_drops
       Fee.calculate(
         tx,
-        base_fee: base_fee_drops,
+        base_fee: open_fee,
         signers_count: signers_count.to_i,
         batch_signatures: batch_signatures.to_i,
         max_fee: @max_fee_drops,
-        owner_reserve: -> { owner_reserve_drops }
+        owner_reserve: -> { scaled_owner_reserve(open_fee, reference_fee) }
       ).to_s
     end
 
     def base_fee_drops
-      response = request_with_retry('fee')
-      drops = response.dig('result', 'drops', 'open_ledger_fee') ||
-              response.dig('result', 'drops', 'base_fee')
-      drops ? Integer(drops) : DEFAULT_FEE_DROPS
+      fee_drops.first
+    end
+
+    # The fee the open ledger asks of a reference transaction now, and the
+    # reference fee itself, in drops.
+    def fee_drops
+      drops = request_with_retry('fee').dig('result', 'drops') || {}
+      reference = drops['base_fee'] && Integer(drops['base_fee'])
+      open = drops['open_ledger_fee'] ? Integer(drops['open_ledger_fee']) : reference
+      open ||= DEFAULT_FEE_DROPS
+      [open, reference || open]
     rescue StandardError
-      DEFAULT_FEE_DROPS
+      [DEFAULT_FEE_DROPS, DEFAULT_FEE_DROPS]
+    end
+
+    # rippled scales the fee of a reserve-priced type like any other: it
+    # checks the fee paid against the owner reserve scaled for load
+    # (Transactor::checkFee, minimumFee), and the queue levels it against the
+    # reserve. So the reserve is multiplied by the factor by which the open
+    # ledger fee exceeds the reference fee, rounded up.
+    def scaled_owner_reserve(open_fee, reference_fee)
+      reserve = owner_reserve_drops
+      return reserve unless reference_fee.positive? && open_fee > reference_fee
+
+      (reserve * open_fee + reference_fee - 1) / reference_fee
     end
 
     # The owner reserve (reserve_inc), which AccountDelete, AMMCreate and

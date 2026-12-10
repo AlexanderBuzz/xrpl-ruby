@@ -109,6 +109,22 @@ RSpec.describe XRPL::Fee do
       expect(fee(batch, batch_signatures: 1, max_fee: 40)).to eq(40)
     end
 
+    # rippled accepts AccountDelete, AMMCreate and LedgerStateFix as inner
+    # transactions (Batch.h kDisabledTxTypes lists only vault and lending
+    # types), and each pays its reserve in full.
+    it 'caps only the part of the fee that is not an inner reserve' do
+      batch = {
+        'TransactionType' => 'Batch',
+        'RawTransactions' => [
+          { 'RawTransaction' => { 'TransactionType' => 'LedgerStateFix' } },
+          { 'RawTransaction' => { 'TransactionType' => 'Payment' } }
+        ]
+      }
+
+      expect(fee(batch, owner_reserve: 200_000, max_fee: 100_000)).to eq(200_030)
+      expect(fee(batch, owner_reserve: 200_000, max_fee: 25)).to eq(200_025)
+    end
+
     it 'ignores batch_signatures for other types' do
       expect(fee({ 'TransactionType' => 'Payment' }, batch_signatures: 3)).to eq(10)
     end

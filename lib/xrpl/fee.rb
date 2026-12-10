@@ -55,6 +55,8 @@ module XRPL
 
       fee = Rational(base_fee)
       reserve_priced = RESERVE_PRICED.include?(type)
+      # The part of a fee that is an owner reserve; the cap never reaches it.
+      uncapped = 0r
 
       if type == 'EscrowFinish' && tx['Fulfillment']
         # Base fee × (33 + Fulfillment size in bytes / 16)
@@ -63,12 +65,17 @@ module XRPL
       elsif reserve_priced
         fee = Rational(resolve_owner_reserve(owner_reserve, type))
       elsif type == 'Batch'
-        inner = Array(tx['RawTransactions']).sum(0r) do |raw|
-          calculate(raw['RawTransaction'] || raw, base_fee: base_fee, max_fee: max_fee,
-                                                  owner_reserve: owner_reserve)
+        inner = Array(tx['RawTransactions']).map { |raw| raw['RawTransaction'] || raw }
+        inner_fees = inner.map do |inner_tx|
+          [inner_tx, calculate(inner_tx, base_fee: base_fee, max_fee: max_fee, owner_reserve: owner_reserve)]
         end
+        # An inner AccountDelete, AMMCreate or LedgerStateFix pays its reserve
+        # in full, also inside a Batch; only the rest is capped.
+        uncapped = inner_fees.select { |inner_tx, _| RESERVE_PRICED.include?(inner_tx['TransactionType']) }
+                             .sum(0r) { |_, inner_fee| inner_fee }
         # XLS-56 §2.2: (2 + signatures in BatchSigners) × base fee + inner fees
-        fee = base_fee * (2 + batch_signature_count(tx, batch_signatures)) + inner
+        fee = base_fee * (2 + batch_signature_count(tx, batch_signatures)) +
+              inner_fees.sum(0r) { |_, inner_fee| inner_fee } - uncapped
       elsif CONFIDENTIAL_MPT_TYPES.include?(type)
         fee += base_fee * CONFIDENTIAL_MPT_MULTIPLIER
       end
@@ -77,7 +84,7 @@ module XRPL
       fee += base_fee * signers_count if signers_count.to_i.positive?
 
       fee = [fee, Rational(max_fee)].min unless reserve_priced
-      fee.ceil
+      (fee + uncapped).ceil
     end
 
     def batch_signature_count(batch, expected)
