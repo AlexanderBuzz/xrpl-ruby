@@ -95,8 +95,8 @@ module XRPL
     # @return [Integer]
     def signature_count(batch_signers)
       Array(batch_signers).sum do |entry|
-        signer = entry.is_a?(Hash) ? (entry['BatchSigner'] || entry) : {}
-        nested = signer['Signers']
+        signer = entry.is_a?(Hash) ? (entry['BatchSigner'] || entry[:BatchSigner] || entry) : {}
+        nested = signer['Signers'] || signer[:Signers]
         nested.is_a?(Array) && !nested.empty? ? nested.size : 1
       end
     end

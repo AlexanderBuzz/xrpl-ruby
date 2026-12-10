@@ -27,9 +27,13 @@ RSpec.describe XRPL::Fee do
       expect(fee('TransactionType' => 'EscrowFinish', 'Fulfillment' => 'A0' * 32)).to eq(350)
     end
 
-    it 'rounds the fraction of a 16 byte block up' do
-      # 39 bytes: 10 × (33 + 39/16) = 354.375 -> 355
-      expect(fee('TransactionType' => 'EscrowFinish', 'Fulfillment' => 'A0' * 39)).to eq(355)
+    # rippled 3.5.0 EscrowFinish::calculateBaseFee: base × (32 + size / 16)
+    # in integer arithmetic, plus the base fee.
+    it 'counts whole 16 byte blocks, as rippled does' do
+      # 39 bytes: 10 × (33 + 2) = 350
+      expect(fee('TransactionType' => 'EscrowFinish', 'Fulfillment' => 'A0' * 39)).to eq(350)
+      # 4 bytes, symbol keys: 10 × 33 = 330
+      expect(fee({ TransactionType: 'EscrowFinish', Fulfillment: 'A0028000' })).to eq(330)
     end
 
     it 'costs the base fee without a Fulfillment' do
@@ -129,6 +133,16 @@ RSpec.describe XRPL::Fee do
 
       expect(fee(batch, owner_reserve: 200_000, max_fee: 100_000)).to eq(200_030)
       expect(fee(batch, owner_reserve: 200_000, max_fee: 25)).to eq(200_025)
+    end
+
+    it 'counts the nested signers of BatchSigners given with symbol keys' do
+      batch = { TransactionType: 'Batch',
+                RawTransactions: [{ RawTransaction: { TransactionType: 'Payment' } },
+                                  { RawTransaction: { TransactionType: 'Payment' } }],
+                BatchSigners: [{ BatchSigner: { Account: 'rB', Signers: [{ Signer: {} }, { Signer: {} }] } }] }
+
+      # (2 + 2 signatures) × 10 + 2 × 10
+      expect(fee(batch, batch_signatures: 2)).to eq(60)
     end
 
     it 'reads the type of an inner transaction given as a model or with symbol keys' do

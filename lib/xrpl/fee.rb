@@ -60,9 +60,10 @@ module XRPL
       uncapped = 0r
 
       if type == 'EscrowFinish' && field(tx, 'Fulfillment')
-        # Base fee × (33 + Fulfillment size in bytes / 16)
+        # Base fee × (33 + Fulfillment size in bytes / 16), the division in
+        # whole blocks as rippled does it (EscrowFinish::calculateBaseFee)
         bytes = (field(tx, 'Fulfillment').to_s.length + 1) / 2
-        fee = base_fee * (33 + Rational(bytes, 16))
+        fee = Rational(base_fee * (33 + (bytes / 16)))
       elsif reserve_priced
         fee = Rational(resolve_owner_reserve(owner_reserve, type))
       elsif type == 'Batch'
