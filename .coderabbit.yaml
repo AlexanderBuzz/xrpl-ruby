@@ -56,9 +56,10 @@ reviews:
     - path: "lib/xrpl/**/*.rb"
       instructions: |
         Client, fee rules, Batch (XLS-56), transaction and ledger entry
-        models. Protocol behaviour is judged against rippled 3.4.1; the fee
-        rules follow xrpl.js calculateFeePerTransactionType, and a departure
-        from it is documented where it is made. The models are generated from
+        models. Protocol behaviour is judged against rippled 3.5.0; the fee
+        rules follow the calculateBaseFee of each rippled transactor, and a
+        departure from xrpl.js calculateFeePerTransactionType is documented
+        where it is made. The models are generated from
         definitions.json at load time; do not propose hand-written model
         classes or field lists.
     - path: "lib/wallet/**/*.rb"
