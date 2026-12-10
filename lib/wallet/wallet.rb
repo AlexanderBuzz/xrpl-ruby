@@ -158,6 +158,51 @@ module Wallet
       @key_pairs.verify(bytes_to_hex(signing_data), signature, @public_key)
     end
 
+    # Verifies the signature of a signed transaction offline, without a
+    # wallet: TxnSignature against the transaction's SigningPubKey, or against
+    # +public_key+ if one is given. Mirrors verifySignature in xrpl.js; the
+    # signature check itself is KeyPairs#verify's, so only the canonical form
+    # passes. Some transactions from before 2020 carry a high-S signature,
+    # which rippled no longer accepts; they verify as false.
+    #
+    # This proves that the holder of the key signed the transaction, not that
+    # the key may sign for it: whether SigningPubKey is the master or regular
+    # key of Account, or of Delegate, is ledger state. Multi-signed
+    # transactions carry no TxnSignature and are not covered.
+    #
+    # @param transaction [String, Hash, XRPL::Transaction] a tx_blob as hex,
+    #   or the decoded transaction
+    # @param public_key [String, nil] the key to check against, as hex;
+    #   defaults to SigningPubKey
+    # @return [Boolean] whether the signature is valid
+    # @raise [ArgumentError] if TxnSignature is missing, or SigningPubKey is
+    #   missing and no +public_key+ was given
+    def self.verify_signature(transaction, public_key = nil)
+      tx = transaction.is_a?(String) ? BinaryCodec.binary_to_json(transaction) : transaction.to_h.dup
+      signature = tx.delete('TxnSignature')
+      if !signature.is_a?(String) || signature.empty?
+        raise ArgumentError,
+              'Transaction is missing a signature, TxnSignature; multi-signed transactions are not covered'
+      end
+
+      key = public_key || tx['SigningPubKey']
+      raise ArgumentError, 'Transaction is missing a public key, SigningPubKey' if !key.is_a?(String) || key.empty?
+      # A key that is not hex, given or in the transaction, signed nothing; the
+      # transaction could not even be serialized for signing with it.
+      return false unless valid_hex?(key)
+      return false if tx.key?('SigningPubKey') && !(tx['SigningPubKey'].is_a?(String) && valid_hex?(tx['SigningPubKey']))
+
+      message = bytes_to_hex(BinaryCodec.signing_data(tx, BinaryCodec::HASH_PREFIX[:transaction_sig],
+                                                      signing_fields_only: true))
+      begin
+        KeyPairs::KeyPairs.new.verify(message, signature, key.upcase)
+      rescue ECDSA::Format::DecodeError, ArgumentError
+        # A key that is not one - of no known type, off the curve or of the
+        # wrong length - signed nothing.
+        false
+      end
+    end
+
     # Signs a payment channel claim: the promise that +amount+ drops of the
     # channel's funds may be claimed. The signature goes into a
     # PaymentChannelClaim transaction as its Signature.

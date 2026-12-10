@@ -280,6 +280,21 @@ client.submit_and_wait({
 - **Inside a Batch:** for a delegated inner transaction, the delegate signs
   the `BatchSigners` entry (see above).
 
+## Verifying a signed transaction
+
+A blob somebody else signed can be checked offline, against its
+`SigningPubKey` or a key you pass:
+
+```ruby
+Wallet::Wallet.verify_signature(tx_blob)              # => true or false
+Wallet::Wallet.verify_signature(tx_blob, public_key)
+```
+
+This shows that the holder of the key signed the transaction, not that the
+key may sign for `Account`: whether it is the account's master or regular
+key, or the `Delegate`'s, is ledger state. Multi-signed transactions carry no
+`TxnSignature` and raise an `ArgumentError`.
+
 ## Payment channel claims
 
 A claim is signed off-ledger and redeemed later with a `PaymentChannelClaim`
