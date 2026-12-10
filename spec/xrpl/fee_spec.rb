@@ -59,6 +59,12 @@ RSpec.describe XRPL::Fee do
         .to eq(5_000_000)
     end
 
+    # Transactor::calculateOwnerReserveFee returns the reserve alone.
+    it 'adds no signatures to the reserve of a multisigned transaction' do
+      expect(fee({ 'TransactionType' => 'LedgerStateFix' }, owner_reserve: 200_000, signers_count: 2))
+        .to eq(200_000)
+    end
+
     it 'refuses to guess the reserve' do
       expect { fee('TransactionType' => 'AccountDelete') }
         .to raise_error(ArgumentError, /owner reserve/)
@@ -123,6 +129,20 @@ RSpec.describe XRPL::Fee do
 
       expect(fee(batch, owner_reserve: 200_000, max_fee: 100_000)).to eq(200_030)
       expect(fee(batch, owner_reserve: 200_000, max_fee: 25)).to eq(200_025)
+    end
+
+    it 'reads the type of an inner transaction given as a model or with symbol keys' do
+      models = { 'TransactionType' => 'Batch', 'RawTransactions' => [
+        { 'RawTransaction' => XRPL::Transaction::AccountDelete.new('Account' => 'rA', 'Destination' => 'rB') },
+        { 'RawTransaction' => XRPL::Transaction::Payment.new('Account' => 'rA', 'Destination' => 'rB', 'Amount' => '1') }
+      ] }
+      symbols = { 'TransactionType' => 'Batch', 'RawTransactions' => [
+        { RawTransaction: { TransactionType: 'LedgerStateFix' } },
+        { 'RawTransaction' => { 'TransactionType' => 'Payment' } }
+      ] }
+
+      expect(fee(models, owner_reserve: 200_000, max_fee: 100_000)).to eq(200_030)
+      expect(fee(symbols, owner_reserve: 200_000, max_fee: 100_000)).to eq(200_030)
     end
 
     it 'ignores batch_signatures for other types' do

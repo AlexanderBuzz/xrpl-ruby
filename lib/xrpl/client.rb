@@ -466,14 +466,14 @@ module XRPL
     end
 
     def calculate_fee(tx, signers_count, batch_signatures = 0)
-      open_fee, reference_fee = fee_drops
+      open_fee, load_scale = fee_drops
       Fee.calculate(
         tx,
         base_fee: open_fee,
         signers_count: signers_count.to_i,
         batch_signatures: batch_signatures.to_i,
         max_fee: @max_fee_drops,
-        owner_reserve: -> { scaled_owner_reserve(open_fee, reference_fee) }
+        owner_reserve: -> { scaled_owner_reserve(load_scale) }
       ).to_s
     end
 
@@ -481,28 +481,35 @@ module XRPL
       fee_drops.first
     end
 
-    # The fee the open ledger asks of a reference transaction now, and the
-    # reference fee itself, in drops.
+    # The fee the open ledger asks of a reference transaction now, in drops,
+    # and the factor by which it exceeds the reference: from the fee levels
+    # rippled reports (open_ledger_level / reference_level), which are not
+    # rounded, or from the drops when it reports no levels.
     def fee_drops
-      drops = request_with_retry('fee').dig('result', 'drops') || {}
+      result = request_with_retry('fee')['result'] || {}
+      drops = result['drops'] || {}
+      levels = result['levels'] || {}
       reference = drops['base_fee'] && Integer(drops['base_fee'])
       open = drops['open_ledger_fee'] ? Integer(drops['open_ledger_fee']) : reference
       open ||= DEFAULT_FEE_DROPS
-      [open, reference || open]
+      scale = if levels['open_ledger_level'] && levels['reference_level']
+                Rational(Integer(levels['open_ledger_level']), Integer(levels['reference_level']))
+              else
+                Rational(open, reference || open)
+              end
+      [open, scale]
     rescue StandardError
-      [DEFAULT_FEE_DROPS, DEFAULT_FEE_DROPS]
+      [DEFAULT_FEE_DROPS, 1r]
     end
 
     # rippled scales the fee of a reserve-priced type like any other: it
     # checks the fee paid against the owner reserve scaled for load
     # (Transactor::checkFee, minimumFee), and the queue levels it against the
     # reserve. So the reserve is multiplied by the factor by which the open
-    # ledger fee exceeds the reference fee, rounded up.
-    def scaled_owner_reserve(open_fee, reference_fee)
+    # ledger fee exceeds the reference fee, and rounded up after that.
+    def scaled_owner_reserve(load_scale)
       reserve = owner_reserve_drops
-      return reserve unless reference_fee.positive? && open_fee > reference_fee
-
-      (reserve * open_fee + reference_fee - 1) / reference_fee
+      load_scale > 1 ? (reserve * load_scale).ceil : reserve
     end
 
     # The owner reserve (reserve_inc), which AccountDelete, AMMCreate and
