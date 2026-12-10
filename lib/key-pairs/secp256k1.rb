@@ -135,9 +135,13 @@ module KeyPairs
     # @param signature [String] The signature (hex string).
     # @return [Boolean]
     def self.fully_canonical?(signature)
-      return false unless signature.is_a?(String) && signature.b.match?(/\A(?:\h\h)+\z/)
+      return false unless signature.is_a?(String)
 
-      der = [signature].pack('H*').bytes
+      # The bytes of the string, whatever its encoding says, as #verify packs them.
+      hex = signature.b
+      return false unless hex.match?(/\A(?:\h\h)+\z/)
+
+      der = [hex].pack('H*').bytes
       return false if der.length < 8 || der.length > 72 || der[0] != 0x30 || der[1] != der.length - 2
 
       r, position = der_integer(der, 2)

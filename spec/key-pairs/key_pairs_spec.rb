@@ -140,6 +140,23 @@ describe KeyPairs::KeyPairs do
       expect(key_pairs.verify(message, der(integer(r), integer(s)).sub(/\A3045/, '3046'), public_key)).to be false
     end
 
+    # rippled: the sequence length is one byte and covers exactly r and s.
+    it 'refuses a byte after the sequence, a third integer and a long-form length' do
+      body = integer(r) + integer(s)
+
+      expect(key_pairs.verify(message, "#{der(integer(r), integer(s))}00", public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer(s), integer('01')), public_key)).to be false
+      expect(key_pairs.verify(message, "3081#{format('%02X', body.length / 2)}#{body}", public_key)).to be false
+    end
+
+    it 'reads the signature as bytes, whatever the encoding of the string' do
+      high = der(integer(r), integer(minimal(order - s.to_i(16))))
+
+      expect(key_pairs.verify(message, high.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer(s)).dup.force_encoding(Encoding::UTF_16LE),
+                              public_key)).to be true
+    end
+
     it 'refuses input that is not a signature instead of raising' do
       ['', 'ABC', 'XYZ0', '30', der(integer(r), integer(s))[0..-3],
        "#{'0' * 140}\xFF".dup.force_encoding(Encoding::UTF_8)].each do |signature|
@@ -188,6 +205,15 @@ describe KeyPairs::KeyPairs do
       it 'refuses S replaced by S + L' do
         malleated = with_s(signature, s_of(signature) + KeyPairs::Ed25519::GROUP_ORDER)
         expect(key_pairs.verify(message, malleated, public_key)).to be false
+      end
+
+      # A UTF-16LE string of the same hex digits has half as many characters
+      # as bytes; S has to be read by byte.
+      it 'reads the signature as bytes, whatever the encoding of the string' do
+        malleated = with_s(signature, s_of(signature) + KeyPairs::Ed25519::GROUP_ORDER)
+
+        expect(key_pairs.verify(message, malleated.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be false
+        expect(key_pairs.verify(message, signature.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be true
       end
 
       it 'draws the line at S = L - 1' do

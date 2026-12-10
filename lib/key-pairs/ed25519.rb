@@ -82,9 +82,13 @@ module KeyPairs
     # @param signature [String] The signature (hex string).
     # @return [Boolean]
     def self.canonical?(signature)
-      return false unless signature.is_a?(String) && signature.b.match?(/\A\h{128}\z/)
+      return false unless signature.is_a?(String)
 
-      [signature[64, 64]].pack('H*').reverse.unpack1('H*').to_i(16) < GROUP_ORDER
+      # The bytes of the string, whatever its encoding says, as #verify packs them.
+      hex = signature.b
+      return false unless hex.match?(/\A\h{128}\z/)
+
+      [hex.byteslice(64, 64)].pack('H*').reverse.unpack1('H*').to_i(16) < GROUP_ORDER
     end
   end
 end
