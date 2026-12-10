@@ -141,7 +141,8 @@ describe KeyPairs::KeyPairs do
     end
 
     it 'refuses input that is not a signature instead of raising' do
-      ['', 'ABC', 'XYZ0', '30', der(integer(r), integer(s))[0..-3]].each do |signature|
+      ['', 'ABC', 'XYZ0', '30', der(integer(r), integer(s))[0..-3],
+       "#{'0' * 140}\xFF".dup.force_encoding(Encoding::UTF_8)].each do |signature|
         expect(key_pairs.verify(message, signature, public_key)).to be false
       end
     end
@@ -161,9 +162,15 @@ describe KeyPairs::KeyPairs do
       end
     end
 
+    # ripple-keypairs's ed25519 vector (test/fixtures/api.json): the message
+    # "test message" as hex, its signature and the public key.
     describe 'ed25519' do
-      let(:key_pair) { key_pairs.derive_key_pair(key_pairs.generate_seed([1] * 16, 'ed25519')) }
-      let(:signature) { KeyPairs::Ed25519.sign(message, key_pair[:private_key]) }
+      let(:message) { '74657374206D657373616765' }
+      let(:public_key) { 'ED01FA53FA5A7E77798F882ECE20B1ABC00BB358A9E55A202D0D0676BD0CE37A63' }
+      let(:signature) do
+        'CB199E1BFD4E3DAA105E4832EEDFA36413E1F44205E4EFB9E27E826044C21E3E' \
+          '2E848BBC8195E8959BADF887599B7310AD1B7047EF11B682E0D068F73749750E'
+      end
 
       # S is little-endian in the second half of the signature.
       def with_s(signature, number)
@@ -175,12 +182,12 @@ describe KeyPairs::KeyPairs do
       end
 
       it 'verifies the canonical signature' do
-        expect(key_pairs.verify(message, signature, key_pair[:public_key])).to be true
+        expect(key_pairs.verify(message, signature, public_key)).to be true
       end
 
       it 'refuses S replaced by S + L' do
         malleated = with_s(signature, s_of(signature) + KeyPairs::Ed25519::GROUP_ORDER)
-        expect(key_pairs.verify(message, malleated, key_pair[:public_key])).to be false
+        expect(key_pairs.verify(message, malleated, public_key)).to be false
       end
 
       it 'draws the line at S = L - 1' do
@@ -189,8 +196,9 @@ describe KeyPairs::KeyPairs do
       end
 
       it 'refuses input that is not a signature instead of raising' do
-        ['', signature[0..-3], "#{signature}00", "#{signature[0..-2]}X"].each do |input|
-          expect(key_pairs.verify(message, input, key_pair[:public_key])).to be false
+        ['', signature[0..-3], "#{signature}00", "#{signature[0..-2]}X",
+         "#{'0' * 127}\xFF".dup.force_encoding(Encoding::UTF_8)].each do |input|
+          expect(key_pairs.verify(message, input, public_key)).to be false
         end
       end
     end
