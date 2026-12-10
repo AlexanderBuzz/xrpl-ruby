@@ -192,24 +192,30 @@ module XRPL
       end
     end
 
+    # The methods below, one per command, send the request and return the
+    # response rippled sends back: a Hash whose 'result' holds the answer and
+    # whose 'status' says whether it succeeded. A transport failure or a
+    # timeout is retried (see #request_with_retry). #request sends without
+    # waiting and returns the request id. The *_response variants are the
+    # same as the methods without the suffix.
     def subscribe(**params)
-      request('subscribe', **params)
+      request_with_retry('subscribe', params)
     end
 
     def unsubscribe(**params)
-      request('unsubscribe', **params)
+      request_with_retry('unsubscribe', params)
     end
 
     def account_channels(**params)
-      request('account_channels', **params)
+      request_with_retry('account_channels', params)
     end
 
     def account_currencies(**params)
-      request('account_currencies', **params)
+      request_with_retry('account_currencies', params)
     end
 
     def account_info(**params)
-      request('account_info', **params)
+      request_with_retry('account_info', params)
     end
 
     def account_info_response(**params)
@@ -217,23 +223,23 @@ module XRPL
     end
 
     def account_lines(**params)
-      request('account_lines', **params)
+      request_with_retry('account_lines', params)
     end
 
     def account_nfts(**params)
-      request('account_nfts', **params)
+      request_with_retry('account_nfts', params)
     end
 
     def account_objects(**params)
-      request('account_objects', **params)
+      request_with_retry('account_objects', params)
     end
 
     def account_offers(**params)
-      request('account_offers', **params)
+      request_with_retry('account_offers', params)
     end
 
     def account_tx(**params)
-      request('account_tx', **params)
+      request_with_retry('account_tx', params)
     end
 
     def account_tx_response(**params)
@@ -241,22 +247,48 @@ module XRPL
     end
 
     def account_tx_all(**params)
-      page_limit = params.delete(:page_limit)
-      max_attempts = params.delete(:max_attempts) || 3
-      timeout = params.delete(:timeout) || 10
+      request_all('account_tx', **params)
+    end
 
-      current_params = params.dup
+    # Commands that read a range of ledgers rather than one ledger's state;
+    # #request_all does not pin their pages to one ledger.
+    RANGE_COMMANDS = %w[account_tx].freeze
+
+    # Follows the marker of a paged command to the last page and returns
+    # every response, in order. For a command that reads one closed ledger's
+    # state (account_lines, account_objects, ledger_data, ...) every page
+    # after the first reads that ledger by the hash the first response
+    # reports, so the pages describe one ledger version. A given ledger_hash
+    # is kept, a read of the open ledger ('current') stays on it, and a range
+    # command such as account_tx is not pinned.
+    #
+    # @param command [String] a command that pages with a marker
+    # @param page_limit [Integer, nil] stop after this many pages
+    # @param max_attempts [Integer] attempts per page, see #request_with_retry;
+    #   nil means 3
+    # @param timeout [Numeric] seconds to wait for each page; nil means 10
+    # @raise [RuntimeError] when a page returns the marker it was asked for
+    # @return [Array<Hash>] the responses, one per page
+    def request_all(command, page_limit: nil, max_attempts: 3, timeout: 10, **params)
+      max_attempts ||= 3
+      timeout ||= 10
+      current_params = params.transform_keys(&:to_sym)
       responses = []
 
       loop do
-        response = request_with_retry('account_tx', current_params, max_attempts: max_attempts, timeout: timeout)
+        response = request_with_retry(command, current_params, max_attempts: max_attempts, timeout: timeout)
         responses << response
 
-        marker = response.dig('result', 'marker')
-        break unless marker
+        result = response['result'] || {}
+        break unless result['marker']
         break if page_limit && responses.size >= page_limit
+        # rippled answers ledger_data with limit 0 by returning the marker it
+        # was given; following it would never end.
+        raise "#{command} returned the same marker again; the request does not advance" if
+          result['marker'] == current_params[:marker]
 
-        current_params = current_params.merge(marker: marker)
+        current_params = current_params.merge(marker: result['marker'])
+        current_params = pinned(command, current_params, result) if responses.size == 1
       end
 
       responses
@@ -276,35 +308,35 @@ module XRPL
     end
 
     def gateway_balances(**params)
-      request('gateway_balances', **params)
+      request_with_retry('gateway_balances', params)
     end
 
     def noripple_check(**params)
-      request('noripple_check', **params)
+      request_with_retry('noripple_check', params)
     end
 
     def ledger(**params)
-      request('ledger', **params)
+      request_with_retry('ledger', params)
     end
 
     def ledger_closed(**params)
-      request('ledger_closed', **params)
+      request_with_retry('ledger_closed', params)
     end
 
     def ledger_current(**params)
-      request('ledger_current', **params)
+      request_with_retry('ledger_current', params)
     end
 
     def ledger_data(**params)
-      request('ledger_data', **params)
+      request_with_retry('ledger_data', params)
     end
 
     def ledger_entry(**params)
-      request('ledger_entry', **params)
+      request_with_retry('ledger_entry', params)
     end
 
     def fee(**params)
-      request('fee', **params)
+      request_with_retry('fee', params)
     end
 
     def fee_response(**params)
@@ -312,7 +344,7 @@ module XRPL
     end
 
     def tx(**params)
-      request('tx', **params)
+      request_with_retry('tx', params)
     end
 
     def tx_response(**params)
@@ -420,6 +452,19 @@ module XRPL
       request_entry = @requests[message_id]
       request_entry[:queue]&.push(message) if request_entry.is_a?(Hash)
       @requests.delete(message_id)
+    end
+
+    # The params for every page after the first. rippled reports ledger_hash
+    # and ledger_index for a closed ledger and ledger_current_index for the
+    # open one (RPC::injectLedgerFields); ledger_data adds the hash and index
+    # even for the open ledger. A closed ledger is pinned by its hash, which
+    # replaces any other selector; a given hash, the open ledger and a range
+    # command stay as they are.
+    def pinned(command, params, result)
+      return params if RANGE_COMMANDS.include?(command) || params.key?(:ledger_hash)
+      return params if result.key?('ledger_current_index') || !result['ledger_hash']
+
+      params.except(:ledger_index, :ledger).merge(ledger_hash: result['ledger_hash'])
     end
 
     def register_pending_request(id, queue: nil)
