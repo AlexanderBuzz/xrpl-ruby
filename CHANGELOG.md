@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Signature checks accept only the canonical form of a signature; input that is not a signature returns `false`.
+- `autofill` charges `VaultCreate` the base fee and `LedgerStateFix` the owner reserve, scales reserve-priced fees with the open ledger fee, keeps inner reserves out of the `Batch` cap, and charges the two new confidential MPT types ten base fees.
 
 ## [0.9.3] - 2026-11-12
 
