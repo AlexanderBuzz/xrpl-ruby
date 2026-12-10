@@ -477,6 +477,19 @@ describe XRPL::Client do
           expect(client.autofill(tx)['Fee']).to eq('200000')
         end
 
+        # rippled checks the reserve-priced fee against the reserve scaled for
+        # load (Transactor::checkFee), as it does every other fee.
+        it 'scales the owner reserve by the factor the open ledger fee carries' do
+          allow(client).to receive(:request_with_retry).with('fee')
+            .and_return('result' => { 'drops' => { 'base_fee' => '10', 'open_ledger_fee' => '25' } })
+          allow(client).to receive(:request_with_retry).with('server_state')
+            .and_return('result' => { 'state' => { 'validated_ledger' => { 'reserve_inc' => 200_001 } } })
+
+          tx = { 'TransactionType' => 'AccountDelete', 'Account' => 'rSource', 'Destination' => 'rDest' }
+
+          expect(client.autofill(tx)['Fee']).to eq('500003')
+        end
+
         it 'does not ask for the reserve when the type does not need it' do
           expect(client).not_to receive(:request_with_retry).with('server_state')
 

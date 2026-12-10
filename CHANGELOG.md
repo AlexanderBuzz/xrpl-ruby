@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The command methods of `XRPL::Client` (`account_lines`, `ledger_entry` and the others) return the response instead of the request id.
 
+### Fixed
+
+- Signature checks accept only the canonical form of a signature; input that is not a signature returns `false`.
+- `autofill` charges `VaultCreate` the base fee and `LedgerStateFix` the owner reserve, scales reserve-priced fees with the open ledger fee, keeps inner reserves out of the `Batch` cap, and charges the two new confidential MPT types ten base fees.
+
 ## [0.9.3] - 2026-11-12
 
 A patch release that corrects the dependency ranges: `bigdecimal` 4 is allowed,

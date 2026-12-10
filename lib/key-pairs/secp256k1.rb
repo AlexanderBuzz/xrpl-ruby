@@ -100,11 +100,19 @@ module KeyPairs
     end
 
     # Verifies a signature.
+    #
+    # Only a fully canonical signature passes, the form rippled accepts: strict
+    # DER and an s in the lower half of the group order. The ecdsa gem alone
+    # also accepts n - s, a second signature over the same message and, in a
+    # transaction, a second blob with another hash.
+    #
     # @param message [Array<Integer>, String] The message (hex string or byte array).
     # @param signature [String] The signature (hex string).
     # @param public_key [String] The public key (hex string).
     # @return [Boolean] True if the signature is valid.
     def self.verify(message, signature, public_key)
+      return false unless fully_canonical?(signature)
+
       msg_hash = message.is_a?(String) ? [message].pack('H*') : message.pack('C*')
       
       # If message is not already 32 bytes, we hash it.
@@ -119,6 +127,47 @@ module KeyPairs
       
       ECDSA.valid_signature?(point, msg_hash, sig)
     end
+
+    # Whether a DER signature is fully canonical, as rippled's
+    # ecdsaCanonicality decides it: a sequence of exactly two positive,
+    # minimally encoded integers r and s, both nonzero and below the group
+    # order n, and s no greater than n - s.
+    # @param signature [String] The signature (hex string).
+    # @return [Boolean]
+    def self.fully_canonical?(signature)
+      return false unless signature.is_a?(String)
+
+      # The bytes of the string, whatever its encoding says, as #verify packs them.
+      hex = signature.b
+      return false unless hex.match?(/\A(?:\h\h)+\z/)
+
+      der = [hex].pack('H*').bytes
+      return false if der.length < 8 || der.length > 72 || der[0] != 0x30 || der[1] != der.length - 2
+
+      r, position = der_integer(der, 2)
+      return false unless r
+
+      s, position = der_integer(der, position)
+      return false unless s && position == der.length
+
+      r < GROUP.order && s <= GROUP.order - s
+    end
+
+    # Reads one DER INTEGER at +position+: its value and the position after
+    # it, or nil if it is missing, longer than 33 bytes, negative, zero or
+    # padded with a needless zero byte.
+    def self.der_integer(der, position)
+      return nil if der.length - position < 3 || der[position] != 0x02
+
+      length = der[position + 1]
+      value = der[position + 2, length]
+      return nil if length < 1 || length > 33 || value.length != length
+      return nil if value[0].anybits?(0x80)
+      return nil if value[0].zero? && (length == 1 || value[1].nobits?(0x80))
+
+      [value.inject(0) { |number, byte| (number << 8) | byte }, position + 2 + length]
+    end
+    private_class_method :der_integer
 
     private
 

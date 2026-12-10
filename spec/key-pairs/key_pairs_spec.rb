@@ -86,6 +86,150 @@ describe KeyPairs::KeyPairs do
     end
   end
 
+  # rippled accepts one form of each signature (PublicKey.cpp,
+  # ecdsaCanonicality and ed25519Canonical). The other forms below verify
+  # mathematically, but each is a second blob for the same transaction.
+  describe '#verify with non-canonical signatures' do
+    # xrpl.js's payment channel claim vector, see spec/wallet/wallet_spec.rb.
+    let(:public_key) { '02F89EAEC7667B30F33D0687BBA86C3FE2A08CCA40A9186C5BDE2DAA6FA97A37D8' }
+    let(:message) do
+      bytes_to_hex(BinaryCodec.signing_claim_data(
+                     channel: '3E18C05AD40319B809520F1A136370C4075321B285217323396D6FD9EE1E9037', amount: '10'
+                   ))
+    end
+    let(:r) { '00B5C54654221F154347679B97AE7791CBEF5E6772A3F894F9C781B8F1B400F89F' }
+    let(:s) { '21E466D29DC5AEB5DFAFC76E8A88D2E388EBD25A84143B6AC3B647F479CB89B7' }
+    let(:order) { ECDSA::Group::Secp256k1.order }
+
+    def integer(hex)
+      "02#{format('%02X', hex.length / 2)}#{hex}"
+    end
+
+    def der(*parts)
+      body = parts.join
+      "30#{format('%02X', body.length / 2)}#{body}"
+    end
+
+    # The minimal DER encoding of a positive integer.
+    def minimal(number)
+      hex = number.to_s(16).upcase
+      hex = "0#{hex}" if hex.length.odd?
+      hex[0].to_i(16) >= 8 ? "00#{hex}" : hex
+    end
+
+    it 'verifies the canonical secp256k1 signature' do
+      expect(key_pairs.verify(message, der(integer(r), integer(s)), public_key)).to be true
+    end
+
+    it 'refuses s replaced by n - s' do
+      high = minimal(order - s.to_i(16))
+      expect(key_pairs.verify(message, der(integer(r), integer(high)), public_key)).to be false
+    end
+
+    it 'refuses needless padding of r or s' do
+      expect(key_pairs.verify(message, der(integer("00#{r}"), integer(s)), public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer("00#{s}")), public_key)).to be false
+    end
+
+    it 'refuses a negative r' do
+      expect(key_pairs.verify(message, der(integer(r[2..]), integer(s)), public_key)).to be false
+    end
+
+    it 'refuses trailing bytes and a wrong length' do
+      expect(key_pairs.verify(message, der(integer(r), integer(s), '00'), public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer(s)).sub(/\A3045/, '3046'), public_key)).to be false
+    end
+
+    # rippled: the sequence length is one byte and covers exactly r and s.
+    it 'refuses a byte after the sequence, a third integer and a long-form length' do
+      body = integer(r) + integer(s)
+
+      expect(key_pairs.verify(message, "#{der(integer(r), integer(s))}00", public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer(s), integer('01')), public_key)).to be false
+      expect(key_pairs.verify(message, "3081#{format('%02X', body.length / 2)}#{body}", public_key)).to be false
+    end
+
+    it 'reads the signature as bytes, whatever the encoding of the string' do
+      high = der(integer(r), integer(minimal(order - s.to_i(16))))
+
+      expect(key_pairs.verify(message, high.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be false
+      expect(key_pairs.verify(message, der(integer(r), integer(s)).dup.force_encoding(Encoding::UTF_16LE),
+                              public_key)).to be true
+    end
+
+    it 'refuses input that is not a signature instead of raising' do
+      ['', 'ABC', 'XYZ0', '30', der(integer(r), integer(s))[0..-3],
+       "#{'0' * 140}\xFF".dup.force_encoding(Encoding::UTF_8)].each do |signature|
+        expect(key_pairs.verify(message, signature, public_key)).to be false
+      end
+    end
+
+    describe 'KeyPairs::Secp256k1.fully_canonical?' do
+      it 'draws the line at s = (n - 1) / 2' do
+        half = (order - 1) / 2
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer('01'), integer(minimal(half))))).to be true
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer('01'), integer(minimal(half + 1))))).to be false
+      end
+
+      it 'refuses r or s of zero or not below n' do
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer('00'), integer('01')))).to be false
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer('01'), integer('00')))).to be false
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer(minimal(order)), integer('01')))).to be false
+        expect(KeyPairs::Secp256k1.fully_canonical?(der(integer(minimal(order - 1)), integer('01')))).to be true
+      end
+    end
+
+    # ripple-keypairs's ed25519 vector (test/fixtures/api.json): the message
+    # "test message" as hex, its signature and the public key.
+    describe 'ed25519' do
+      let(:message) { '74657374206D657373616765' }
+      let(:public_key) { 'ED01FA53FA5A7E77798F882ECE20B1ABC00BB358A9E55A202D0D0676BD0CE37A63' }
+      let(:signature) do
+        'CB199E1BFD4E3DAA105E4832EEDFA36413E1F44205E4EFB9E27E826044C21E3E' \
+          '2E848BBC8195E8959BADF887599B7310AD1B7047EF11B682E0D068F73749750E'
+      end
+
+      # S is little-endian in the second half of the signature.
+      def with_s(signature, number)
+        signature[0, 64] + [number.to_s(16).rjust(64, '0')].pack('H*').reverse.unpack1('H*').upcase
+      end
+
+      def s_of(signature)
+        [signature[64, 64]].pack('H*').reverse.unpack1('H*').to_i(16)
+      end
+
+      it 'verifies the canonical signature' do
+        expect(key_pairs.verify(message, signature, public_key)).to be true
+      end
+
+      it 'refuses S replaced by S + L' do
+        malleated = with_s(signature, s_of(signature) + KeyPairs::Ed25519::GROUP_ORDER)
+        expect(key_pairs.verify(message, malleated, public_key)).to be false
+      end
+
+      # A UTF-16LE string of the same hex digits has half as many characters
+      # as bytes; S has to be read by byte.
+      it 'reads the signature as bytes, whatever the encoding of the string' do
+        malleated = with_s(signature, s_of(signature) + KeyPairs::Ed25519::GROUP_ORDER)
+
+        expect(key_pairs.verify(message, malleated.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be false
+        expect(key_pairs.verify(message, signature.dup.force_encoding(Encoding::UTF_16LE), public_key)).to be true
+      end
+
+      it 'draws the line at S = L - 1' do
+        expect(KeyPairs::Ed25519.canonical?(with_s(signature, KeyPairs::Ed25519::GROUP_ORDER - 1))).to be true
+        expect(KeyPairs::Ed25519.canonical?(with_s(signature, KeyPairs::Ed25519::GROUP_ORDER))).to be false
+      end
+
+      it 'refuses input that is not a signature instead of raising' do
+        ['', signature[0..-3], "#{signature}00", "#{signature[0..-2]}X",
+         "#{'0' * 127}\xFF".dup.force_encoding(Encoding::UTF_8)].each do |input|
+          expect(key_pairs.verify(message, input, public_key)).to be false
+        end
+      end
+    end
+  end
+
   describe '#legacy_tests' do
     it 'derives an ed25519 wallet from seed correctly' do
       seed = 'sEdVUQjtZodxPWQRNsYpxs4tfEXkgAD'
