@@ -34,7 +34,7 @@ reviews:
   path_instructions:
     - path: "lib/binary-codec/**/*.rb"
       instructions: |
-        The XRP Ledger binary codec. The authority is rippled 3.4.1 - its
+        The XRP Ledger binary codec. The authority is rippled 3.5.0 - its
         source (STParsedJSON, STObject, STArray, STInteger, Batch.h, STTx)
         and the JSON a node returns - not xrpl.js, which implements it and
         supplies the fixtures. ripple-binary-codec decides only where rippled
@@ -48,7 +48,7 @@ reviews:
         text from the two-argument form.
     - path: "lib/binary-codec/enums/definitions.json"
       instructions: |
-        Verbatim from a rippled 3.4.1 node's server_definitions (without its
+        Verbatim from a rippled 3.5.0 node's server_definitions (without its
         status key); spec/binary-codec/definitions_spec.rb pins the digest.
         Review the provenance - does the PR name the node and version, does
         the pinned hash move with it - never the content. A single
@@ -64,7 +64,7 @@ reviews:
         classes or field lists.
     - path: "lib/wallet/**/*.rb"
       instructions: |
-        Signing. Payloads are checked against rippled 3.4.1 (STTx::checkSign,
+        Signing. Payloads are checked against rippled 3.5.0 (STTx::checkSign,
         checkBatchSingleSign, checkBatchMultiSign) and byte for byte against
         the xrpl.js vectors. A seed or private key must not reach a log, an
         exception message or a fixture.

@@ -12,7 +12,7 @@ A pure-Ruby library to interact with the [XRP Ledger](https://xrpl.org) (XRPL) b
 ## Features
 
 - Key and wallet management (secp256k1 and ed25519)
-- Address codec and binary codec, conformant with rippled 3.4.0 and the
+- Address codec and binary codec, conformant with rippled 3.5.0 and the
   ripple-binary-codec reference fixtures
 - Transaction and ledger entry models generated from the ledger's own
   definitions
