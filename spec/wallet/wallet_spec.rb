@@ -210,7 +210,8 @@ describe Wallet::Wallet do
   end
 
   # The cases of xrpl.js's verifySignature tests (test/wallet/signer.test.ts),
-  # plus a key that is none.
+  # plus a key that is none, the non-canonical form, and signed transactions
+  # from the ripple-binary-codec fixtures.
   describe '.verify_signature' do
     let(:kp) { KeyPairs::KeyPairs.new }
     let(:signer) { Wallet::Wallet.from_seed(kp.generate_seed([2] * 16, 'secp256k1')) }
@@ -253,6 +254,42 @@ describe Wallet::Wallet do
 
       ["02#{'FF' * 32}", "05#{'11' * 32}", '02ABCD', "ED#{'11' * 31}"].each do |key|
         expect(Wallet::Wallet.verify_signature(decoded.merge('SigningPubKey' => key))).to be false
+      end
+    end
+
+    it 'is false for the signature with s replaced by n - s' do
+      decoded = BinaryCodec.binary_to_json(signed(signer))
+      signature = ECDSA::Format::SignatureDerString.decode([decoded['TxnSignature']].pack('H*'))
+      high = ECDSA::Signature.new(signature.r, ECDSA::Group::Secp256k1.order - signature.s)
+
+      expect(Wallet::Wallet.verify_signature(
+               decoded.merge('TxnSignature' => ECDSA::Format::SignatureDerString.encode(high).unpack1('H*').upcase)
+             )).to be false
+    end
+
+    describe 'with the ripple-binary-codec fixtures (codec-fixtures.json)' do
+      let(:fixtures) do
+        JSON.parse(File.read(File.expand_path('../binary-codec/fixtures/codec-fixtures.json', __dir__)))['transactions']
+      end
+
+      it 'verifies a transaction signed with Ed25519' do
+        amm_create = fixtures[9]
+
+        expect(amm_create['json']['TransactionType']).to eq('AMMCreate')
+        expect(Wallet::Wallet.verify_signature(amm_create['binary'])).to be true
+      end
+
+      # Fixture 0 is a Payment signed before RequireFullyCanonicalSig, with a
+      # high S. rippled refuses that form today; its low-S twin verifies.
+      it 'refuses the high-S signature of an older Payment and accepts its low-S form' do
+        payment = fixtures[0]
+        signature = ECDSA::Format::SignatureDerString.decode([payment['json']['TxnSignature']].pack('H*'))
+        low = ECDSA::Signature.new(signature.r, ECDSA::Group::Secp256k1.order - signature.s)
+
+        expect(Wallet::Wallet.verify_signature(payment['binary'])).to be false
+        expect(Wallet::Wallet.verify_signature(
+                 payment['json'].merge('TxnSignature' => ECDSA::Format::SignatureDerString.encode(low).unpack1('H*').upcase)
+               )).to be true
       end
     end
 

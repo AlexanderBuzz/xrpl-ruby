@@ -161,7 +161,9 @@ module Wallet
     # Verifies the signature of a signed transaction offline, without a
     # wallet: TxnSignature against the transaction's SigningPubKey, or against
     # +public_key+ if one is given. Mirrors verifySignature in xrpl.js; the
-    # signature check itself is KeyPairs#verify's.
+    # signature check itself is KeyPairs#verify's, so only the canonical form
+    # passes. Some transactions from before 2020 carry a high-S signature,
+    # which rippled no longer accepts; they verify as false.
     #
     # This proves that the holder of the key signed the transaction, not that
     # the key may sign for it: whether SigningPubKey is the master or regular
