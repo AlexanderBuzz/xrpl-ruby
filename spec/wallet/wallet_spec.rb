@@ -172,6 +172,71 @@ describe Wallet::Wallet do
     end
   end
 
+  # The cases of xrpl.js's verifySignature tests (test/wallet/signer.test.ts),
+  # plus a key that is none.
+  describe '.verify_signature' do
+    let(:kp) { KeyPairs::KeyPairs.new }
+    let(:signer) { Wallet::Wallet.from_seed(kp.generate_seed([2] * 16, 'secp256k1')) }
+    let(:ed_signer) { Wallet::Wallet.from_seed(kp.generate_seed([3] * 16, 'ed25519')) }
+
+    def signed(wallet)
+      wallet.sign({ 'TransactionType' => 'Payment', 'Account' => wallet.classic_address,
+                    'Destination' => 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', 'Amount' => '1000',
+                    'Sequence' => 1, 'Fee' => '12' })['tx_blob']
+    end
+
+    it 'verifies a blob somebody else signed, against its SigningPubKey' do
+      expect(Wallet::Wallet.verify_signature(signed(signer))).to be true
+      expect(Wallet::Wallet.verify_signature(signed(ed_signer))).to be true
+    end
+
+    it 'takes the decoded transaction and a transaction model as well' do
+      decoded = BinaryCodec.binary_to_json(signed(signer))
+
+      expect(Wallet::Wallet.verify_signature(decoded)).to be true
+      expect(Wallet::Wallet.verify_signature(XRPL::Transaction.for('Payment').new(decoded))).to be true
+    end
+
+    it 'checks against a given key instead of SigningPubKey' do
+      expect(Wallet::Wallet.verify_signature(signed(signer), signer.public_key.downcase)).to be true
+      expect(Wallet::Wallet.verify_signature(signed(signer), ed_signer.public_key)).to be false
+    end
+
+    it 'is false for another SigningPubKey or a changed field' do
+      decoded = BinaryCodec.binary_to_json(signed(signer))
+
+      expect(Wallet::Wallet.verify_signature(
+               decoded.merge('SigningPubKey' => '0330E7FC9D56BB25D6893BA3F317AE5BCF33B3291BD63DB32654A313222F7FD020')
+             )).to be false
+      expect(Wallet::Wallet.verify_signature(decoded.merge('Amount' => '1001'))).to be false
+    end
+
+    it 'is false for a SigningPubKey that is not a key' do
+      decoded = BinaryCodec.binary_to_json(signed(signer))
+
+      ["02#{'FF' * 32}", "05#{'11' * 32}", '02ABCD', "ED#{'11' * 31}"].each do |key|
+        expect(Wallet::Wallet.verify_signature(decoded.merge('SigningPubKey' => key))).to be false
+      end
+    end
+
+    it 'raises without TxnSignature, a multi-signed transaction included' do
+      decoded = BinaryCodec.binary_to_json(signed(signer))
+
+      expect { Wallet::Wallet.verify_signature(decoded.except('TxnSignature')) }
+        .to raise_error(ArgumentError, /missing a signature, TxnSignature/)
+      expect { Wallet::Wallet.verify_signature(decoded.except('TxnSignature').merge('SigningPubKey' => '')) }
+        .to raise_error(ArgumentError, /missing a signature/)
+    end
+
+    it 'raises without SigningPubKey unless a key is given' do
+      decoded = BinaryCodec.binary_to_json(signed(signer)).except('SigningPubKey')
+
+      expect { Wallet::Wallet.verify_signature(decoded) }
+        .to raise_error(ArgumentError, 'Transaction is missing a public key, SigningPubKey')
+      expect(Wallet::Wallet.verify_signature(decoded, signer.public_key)).to be false
+    end
+  end
+
   describe '#get_x_address' do
     let(:seed) { key_pairs.generate_seed([0]*16, 'secp256k1') }
     let(:wallet) { Wallet::Wallet.from_seed(seed) }
