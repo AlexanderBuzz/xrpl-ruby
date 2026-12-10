@@ -544,6 +544,20 @@ describe XRPL::Client do
           expect(client.autofill(tx)['Fee']).to eq('500003')
         end
 
+        # open_ledger_fee is rounded to whole drops; the levels are not.
+        it 'scales the reserve by the fee levels and rounds once' do
+          allow(client).to receive(:request_with_retry).with('fee').and_return(
+            'result' => { 'drops' => { 'base_fee' => '10', 'open_ledger_fee' => '5318' },
+                          'levels' => { 'reference_level' => '256', 'open_ledger_level' => '136125' } }
+          )
+          allow(client).to receive(:request_with_retry).with('server_state')
+            .and_return('result' => { 'state' => { 'validated_ledger' => { 'reserve_inc' => 200_000 } } })
+
+          tx = { 'TransactionType' => 'AccountDelete', 'Account' => 'rSource', 'Destination' => 'rDest' }
+
+          expect(client.autofill(tx)['Fee']).to eq('106347657')
+        end
+
         it 'does not ask for the reserve when the type does not need it' do
           expect(client).not_to receive(:request_with_retry).with('server_state')
 

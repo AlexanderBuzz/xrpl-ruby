@@ -153,7 +153,7 @@ rippled's rules: an `EscrowFinish` pays for the size of its `Fulfillment`,
 `AccountDelete`, `AMMCreate` and `LedgerStateFix` cost the owner reserve, a
 `Batch` pays for its signatures and its inner transactions, the confidential
 MPT transactions cost ten base fees, and multisigning adds one base fee per
-signature. A reserve-priced fee rises with the open ledger fee like any other,
+signature, except to an owner reserve. A reserve-priced fee rises with the open ledger fee like any other,
 and an inner reserve in a `Batch` is paid in full. Ordinary fees are capped at 2 XRP; pass
 `max_fee_drops:` to `Client.new` to change that. The rules are available on
 their own as `XRPL::Fee.calculate`.
