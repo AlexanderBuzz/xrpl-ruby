@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `XRPL::Client#request_all` follows the marker of a paged command and keeps the pages of a closed ledger on that ledger.
+- `Wallet::Wallet.verify_signature` checks a signed transaction against its `SigningPubKey` or a given key.
 
 ### Changed
 
