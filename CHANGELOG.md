@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `Wallet::Wallet.verify_signature` checks a signed transaction against its `SigningPubKey` or a given key.
 
 ### Changed
 
 - Definitions follow rippled 3.5.0; the generated models carry the new transaction types and flags and the SmartEscrow fields on `EscrowCreate` and `EscrowFinish`.
+
+### Breaking
+
+- The command methods of `XRPL::Client` (`account_lines`, `ledger_entry` and the others) return the response instead of the request id.
 
 ### Fixed
 
