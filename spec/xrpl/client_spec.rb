@@ -112,14 +112,19 @@ describe XRPL::Client do
 
     # account_tx reads a range of ledgers; a ledger_index on the next page
     # would narrow it to one.
+    # account_tx reports ledger_index_min and ledger_index_max and pages with
+    # an object marker (rippled AccountTx.cpp).
     it 'does not pin the pages to one ledger' do
       sent = []
-      pages = [{ 'result' => { 'marker' => 'm1', 'ledger_index' => 100 } }, { 'result' => {} }]
+      marker = { 'ledger' => 95_000, 'seq' => 4 }
+      pages = [{ 'result' => { 'marker' => marker, 'ledger_index_min' => 32_570, 'ledger_index_max' => 95_116,
+                               'transactions' => [] } },
+               { 'result' => { 'ledger_index_min' => 32_570, 'ledger_index_max' => 95_116, 'transactions' => [] } }]
       allow(client).to receive(:request_with_retry) { |_, params, **| sent << params; pages.shift }
 
       client.account_tx_all(account: 'rAccount', ledger_index_min: -1, ledger_index_max: -1)
 
-      expect(sent.last).to eq(account: 'rAccount', ledger_index_min: -1, ledger_index_max: -1, marker: 'm1')
+      expect(sent.last).to eq(account: 'rAccount', ledger_index_min: -1, ledger_index_max: -1, marker: marker)
     end
   end
 
@@ -136,18 +141,22 @@ describe XRPL::Client do
       sent
     end
 
-    it 'reads every page after the first from the ledger the first one reports' do
-      sent = serve({ 'lines' => [1], 'marker' => 'm1', 'ledger_index' => 100 },
-                   { 'lines' => [2], 'marker' => 'm2', 'ledger_index' => 100 },
-                   { 'lines' => [3], 'ledger_index' => 100 })
+    # A closed ledger is reported with its hash and index
+    # (RPC::injectLedgerFields); the hash names that ledger even where
+    # another one at the same index is validated later.
+    it 'reads every page after the first from the closed ledger the first one reports, by its hash' do
+      closed = { 'ledger_hash' => 'AB' * 32, 'ledger_index' => 100, 'validated' => true }
+      sent = serve(closed.merge('lines' => [1], 'marker' => 'm1'),
+                   closed.merge('lines' => [2], 'marker' => 'm2'),
+                   closed.merge('lines' => [3]))
 
       pages = client.request_all('account_lines', account: 'rAccount', ledger_index: 'validated')
 
       expect(pages.map { |page| page['result']['lines'] }).to eq([[1], [2], [3]])
       expect(sent.map { |_, params, _| params }).to eq([
         { account: 'rAccount', ledger_index: 'validated' },
-        { account: 'rAccount', ledger_index: 100, marker: 'm1' },
-        { account: 'rAccount', ledger_index: 100, marker: 'm2' }
+        { account: 'rAccount', ledger_hash: 'AB' * 32, marker: 'm1' },
+        { account: 'rAccount', ledger_hash: 'AB' * 32, marker: 'm2' }
       ])
       expect(sent.map(&:first).uniq).to eq(['account_lines'])
       expect(sent.first.last).to eq(max_attempts: 3, timeout: 10)
@@ -161,12 +170,39 @@ describe XRPL::Client do
       expect(sent.last[1]).to eq(account: 'rAccount', ledger_hash: 'AB' * 32, marker: 'm1')
     end
 
-    it 'stays on the open ledger, whose result has no ledger_index' do
+    it 'stays on the open ledger, which is reported by ledger_current_index' do
       sent = serve({ 'marker' => 'm1', 'ledger_current_index' => 105 }, {})
 
       client.request_all('account_lines', account: 'rAccount', ledger_index: 'current')
 
       expect(sent.last[1]).to eq(account: 'rAccount', ledger_index: 'current', marker: 'm1')
+    end
+
+    # ledger_data adds ledger_hash and ledger_index even for the open ledger
+    # (LedgerData.cpp).
+    it 'stays on the open ledger with ledger_data, which reports a hash as well' do
+      sent = serve({ 'marker' => 'm1', 'ledger_current_index' => 105, 'ledger_hash' => 'CD' * 32,
+                     'ledger_index' => 105, 'state' => [] }, {})
+
+      client.request_all('ledger_data', ledger_index: 'current')
+
+      expect(sent.last[1]).to eq(ledger_index: 'current', marker: 'm1')
+    end
+
+    it 'reads string keys and replaces the legacy ledger selector' do
+      sent = serve({ 'marker' => 'm1', 'ledger_hash' => 'AB' * 32, 'ledger_index' => 100 }, {})
+
+      client.request_all('account_lines', **{ 'account' => 'rAccount', 'ledger' => 'validated' })
+
+      expect(sent.last[1]).to eq(account: 'rAccount', ledger_hash: 'AB' * 32, marker: 'm1')
+    end
+
+    it 'keeps a ledger_hash given with a string key' do
+      sent = serve({ 'marker' => 'm1', 'ledger_hash' => 'AB' * 32, 'ledger_index' => 100 }, {})
+
+      client.request_all('account_objects', **{ 'account' => 'rAccount', 'ledger_hash' => 'EF' * 32 })
+
+      expect(sent.last[1]).to eq(account: 'rAccount', ledger_hash: 'EF' * 32, marker: 'm1')
     end
 
     it 'stops at the last page, at page_limit and at an error' do

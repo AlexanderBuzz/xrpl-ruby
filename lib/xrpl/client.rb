@@ -255,12 +255,12 @@ module XRPL
     RANGE_COMMANDS = %w[account_tx].freeze
 
     # Follows the marker of a paged command to the last page and returns
-    # every response, in order. For a command that reads one ledger's state
-    # (account_lines, account_objects, ledger_data, ...) every page after the
-    # first reads the ledger the first response reports, so the pages
-    # describe one ledger version. A ledger_hash is kept as given, and a
-    # request on the open ledger ('current'), whose result has no
-    # ledger_index, stays on it.
+    # every response, in order. For a command that reads one closed ledger's
+    # state (account_lines, account_objects, ledger_data, ...) every page
+    # after the first reads that ledger by the hash the first response
+    # reports, so the pages describe one ledger version. A given ledger_hash
+    # is kept, a read of the open ledger ('current') stays on it, and a range
+    # command such as account_tx is not pinned.
     #
     # @param command [String] a command that pages with a marker
     # @param page_limit [Integer, nil] stop after this many pages
@@ -268,7 +268,7 @@ module XRPL
     # @param timeout [Numeric] seconds to wait for each page
     # @return [Array<Hash>] the responses, one per page
     def request_all(command, page_limit: nil, max_attempts: 3, timeout: 10, **params)
-      current_params = params.dup
+      current_params = params.transform_keys(&:to_sym)
       responses = []
 
       loop do
@@ -280,9 +280,7 @@ module XRPL
         break if page_limit && responses.size >= page_limit
 
         current_params = current_params.merge(marker: result['marker'])
-        if responses.size == 1 && pin_ledger?(command, current_params, result)
-          current_params = current_params.merge(ledger_index: result['ledger_index'])
-        end
+        current_params = pinned(command, current_params, result) if responses.size == 1
       end
 
       responses
@@ -448,8 +446,17 @@ module XRPL
       @requests.delete(message_id)
     end
 
-    def pin_ledger?(command, params, result)
-      !RANGE_COMMANDS.include?(command) && !params.key?(:ledger_hash) && result.key?('ledger_index')
+    # The params for every page after the first. rippled reports ledger_hash
+    # and ledger_index for a closed ledger and ledger_current_index for the
+    # open one (RPC::injectLedgerFields); ledger_data adds the hash and index
+    # even for the open ledger. A closed ledger is pinned by its hash, which
+    # replaces any other selector; a given hash, the open ledger and a range
+    # command stay as they are.
+    def pinned(command, params, result)
+      return params if RANGE_COMMANDS.include?(command) || params.key?(:ledger_hash)
+      return params if result.key?('ledger_current_index') || !result['ledger_hash']
+
+      params.except(:ledger_index, :ledger).merge(ledger_hash: result['ledger_hash'])
     end
 
     def register_pending_request(id, queue: nil)

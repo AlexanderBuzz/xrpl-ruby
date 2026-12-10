@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `XRPL::Client#request_all` follows the marker of a paged command and keeps every page on the ledger the first one reports.
+- `XRPL::Client#request_all` follows the marker of a paged command and keeps the pages of a closed ledger on that ledger.
 
-### Changed
+### Breaking
 
 - The command methods of `XRPL::Client` (`account_lines`, `ledger_entry` and the others) return the response instead of the request id.
 
