@@ -117,8 +117,9 @@ describe XRPL::Client do
     it 'does not pin the pages to one ledger' do
       sent = []
       marker = { 'ledger' => 95_000, 'seq' => 4 }
+      # A ledger_hash here would pin any command that is not a range command.
       pages = [{ 'result' => { 'marker' => marker, 'ledger_index_min' => 32_570, 'ledger_index_max' => 95_116,
-                               'transactions' => [] } },
+                               'ledger_hash' => 'AB' * 32, 'transactions' => [] } },
                { 'result' => { 'ledger_index_min' => 32_570, 'ledger_index_max' => 95_116, 'transactions' => [] } }]
       allow(client).to receive(:request_with_retry) { |_, params, **| sent << params; pages.shift }
 
@@ -212,6 +213,23 @@ describe XRPL::Client do
       allow(client).to receive(:request_with_retry)
         .and_return({ 'status' => 'error', 'error' => 'actNotFound' })
       expect(client.request_all('account_lines', account: 'rNobody').size).to eq(1)
+    end
+
+    it 'takes nil for max_attempts or timeout as the default' do
+      sent = serve({})
+
+      client.account_tx_all(account: 'rAccount', max_attempts: nil, timeout: nil)
+
+      expect(sent.first.last).to eq(max_attempts: 3, timeout: 10)
+    end
+
+    # ledger_data with limit 0 returns the marker it was given (LedgerData.cpp).
+    it 'raises when a page returns the marker it was asked for' do
+      serve({ 'marker' => 'm1', 'ledger_hash' => 'AB' * 32, 'ledger_index' => 100 },
+            { 'marker' => 'm1', 'ledger_hash' => 'AB' * 32, 'ledger_index' => 100 })
+
+      expect { client.request_all('ledger_data', ledger_index: 'validated', limit: 0) }
+        .to raise_error(RuntimeError, /same marker again/)
     end
 
     it 'passes max_attempts and timeout to every page' do

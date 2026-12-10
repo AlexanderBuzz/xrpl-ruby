@@ -264,10 +264,14 @@ module XRPL
     #
     # @param command [String] a command that pages with a marker
     # @param page_limit [Integer, nil] stop after this many pages
-    # @param max_attempts [Integer] attempts per page, see #request_with_retry
-    # @param timeout [Numeric] seconds to wait for each page
+    # @param max_attempts [Integer] attempts per page, see #request_with_retry;
+    #   nil means 3
+    # @param timeout [Numeric] seconds to wait for each page; nil means 10
+    # @raise [RuntimeError] when a page returns the marker it was asked for
     # @return [Array<Hash>] the responses, one per page
     def request_all(command, page_limit: nil, max_attempts: 3, timeout: 10, **params)
+      max_attempts ||= 3
+      timeout ||= 10
       current_params = params.transform_keys(&:to_sym)
       responses = []
 
@@ -278,6 +282,10 @@ module XRPL
         result = response['result'] || {}
         break unless result['marker']
         break if page_limit && responses.size >= page_limit
+        # rippled answers ledger_data with limit 0 by returning the marker it
+        # was given; following it would never end.
+        raise "#{command} returned the same marker again; the request does not advance" if
+          result['marker'] == current_params[:marker]
 
         current_params = current_params.merge(marker: result['marker'])
         current_params = pinned(command, current_params, result) if responses.size == 1
