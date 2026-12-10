@@ -187,6 +187,10 @@ module Wallet
 
       key = public_key || tx['SigningPubKey']
       raise ArgumentError, 'Transaction is missing a public key, SigningPubKey' if !key.is_a?(String) || key.empty?
+      # A key that is not hex, given or in the transaction, signed nothing; the
+      # transaction could not even be serialized for signing with it.
+      return false unless valid_hex?(key)
+      return false if tx.key?('SigningPubKey') && !(tx['SigningPubKey'].is_a?(String) && valid_hex?(tx['SigningPubKey']))
 
       message = bytes_to_hex(BinaryCodec.signing_data(tx, BinaryCodec::HASH_PREFIX[:transaction_sig],
                                                       signing_fields_only: true))

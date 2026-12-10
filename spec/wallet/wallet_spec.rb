@@ -257,6 +257,17 @@ describe Wallet::Wallet do
       end
     end
 
+    it 'is false for a key that is not hex, given or in the transaction' do
+      blob = signed(signer)
+      decoded = BinaryCodec.binary_to_json(blob)
+
+      %w[ZZ ABC 02ZZ].each do |key|
+        expect(Wallet::Wallet.verify_signature(decoded.merge('SigningPubKey' => key))).to be false
+        expect(Wallet::Wallet.verify_signature(decoded.merge('SigningPubKey' => key), signer.public_key)).to be false
+        expect(Wallet::Wallet.verify_signature(blob, key)).to be false
+      end
+    end
+
     it 'is false for the signature with s replaced by n - s' do
       decoded = BinaryCodec.binary_to_json(signed(signer))
       signature = ECDSA::Format::SignatureDerString.decode([decoded['TxnSignature']].pack('H*'))
