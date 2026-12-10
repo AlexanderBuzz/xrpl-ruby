@@ -5,6 +5,9 @@ require 'ed25519'
 module KeyPairs
   # Ed25519 implementation for XRPL key pairs.
   module Ed25519
+    # The order L of the Ed25519 base point.
+    GROUP_ORDER = 2**252 + 27_742_317_777_372_353_535_851_937_790_883_648_493
+
     # Derives a key pair from a seed.
     # @param seed [Array<Integer>] 16 bytes of seed entropy.
     # @return [Hash] A hash containing :public_key and :private_key (hex strings).
@@ -43,11 +46,19 @@ module KeyPairs
     end
 
     # Verifies a signature.
+    #
+    # Only a canonical signature passes, the form rippled accepts: 64 bytes
+    # with S below the group order L. The ed25519 gem alone also accepts
+    # S + L, a second signature over the same message and, in a transaction,
+    # a second blob with another hash.
+    #
     # @param message [Array<Integer>, String] The message.
     # @param signature [String] The signature (hex string).
     # @param public_key [String] The public key (33-byte hex, starts with ED).
     # @return [Boolean] True if the signature is valid.
     def self.verify(message, signature, public_key)
+      return false unless canonical?(signature)
+
       msg_bytes = message.is_a?(String) ? hex_to_bin(message) : message.pack('C*')
       sig_bytes = [signature].pack('H*')
       
@@ -64,6 +75,20 @@ module KeyPairs
       rescue ::Ed25519::VerifyError
         false
       end
+    end
+
+    # Whether an Ed25519 signature is canonical, as rippled's ed25519Canonical
+    # decides it: R and S, 32 bytes each, S read little-endian below L.
+    # @param signature [String] The signature (hex string).
+    # @return [Boolean]
+    def self.canonical?(signature)
+      return false unless signature.is_a?(String)
+
+      # The bytes of the string, whatever its encoding says, as #verify packs them.
+      hex = signature.b
+      return false unless hex.match?(/\A\h{128}\z/)
+
+      [hex.byteslice(64, 64)].pack('H*').reverse.unpack1('H*').to_i(16) < GROUP_ORDER
     end
   end
 end

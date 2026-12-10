@@ -138,6 +138,15 @@ describe Wallet::Wallet do
       expect(wallet.verify_payment_channel_claim('00' * 32, '10', reference_signature)).to be false
     end
 
+    # The same claim with s replaced by n - s: valid on the curve, refused by
+    # rippled's PaymentChannelClaim and channel_verify.
+    it 'refuses the claim signature in its non-canonical form' do
+      high_s = '3046022100B5C54654221F154347679B97AE7791CBEF5E6772A3F894F9C781B8F1B400F89F' \
+               '022100DE1B992D623A514A2050389175772D1B31C30A8C2B3464D0FC1C1698566AB78A'
+      expect(wallet.verify_payment_channel_claim(channel, '10', high_s)).to be false
+      expect(Wallet::Wallet.verify_payment_channel_claim(channel, '10', high_s, public_key)).to be false
+    end
+
     it 'works with an ed25519 wallet' do
       ed = Wallet::Wallet.generate('ed25519')
       signature = ed.sign_payment_channel_claim(channel, '1000000')
@@ -169,6 +178,34 @@ describe Wallet::Wallet do
 
     it 'verifies a signed transaction blob' do
       expect(wallet_real.verify_transaction(signed_tx_hex)).to be true
+    end
+
+    # A second blob for the same transaction, with another hash; rippled
+    # refuses both forms.
+    it 'refuses a blob whose Ed25519 signature has S replaced by S + L' do
+      tx = BinaryCodec.binary_to_json(signed_tx_hex)
+      signature = tx['TxnSignature']
+      s = [signature[64, 64]].pack('H*').reverse.unpack1('H*').to_i(16) + KeyPairs::Ed25519::GROUP_ORDER
+      tx['TxnSignature'] = signature[0, 64] + [s.to_s(16).rjust(64, '0')].pack('H*').reverse.unpack1('H*').upcase
+
+      expect(wallet_real.verify_transaction(BinaryCodec.json_to_binary(tx))).to be false
+    end
+
+    it 'refuses a blob whose secp256k1 signature has s replaced by n - s' do
+      wallet = Wallet::Wallet.from_seed(kp.generate_seed([0] * 16, 'secp256k1'))
+      tx = { 'TransactionType' => 'Payment', 'Account' => wallet.classic_address,
+             'Destination' => 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', 'Amount' => '1000',
+             'Sequence' => 1, 'Fee' => '10', 'SigningPubKey' => wallet.public_key }
+      tx['TxnSignature'] = wallet.sign(bytes_to_hex(BinaryCodec.signing_data(tx)))
+      expect(wallet.verify_transaction(BinaryCodec.json_to_binary(tx))).to be true
+
+      signature = ECDSA::Format::SignatureDerString.decode([tx['TxnSignature']].pack('H*'))
+      high = ECDSA::Signature.new(signature.r, ECDSA::Group::Secp256k1.order - signature.s)
+      tx['TxnSignature'] = ECDSA::Format::SignatureDerString.encode(high).unpack1('H*').upcase
+
+      expect(wallet.verify_transaction(BinaryCodec.json_to_binary(tx))).to be false
+      expect(wallet.verify(bytes_to_hex(BinaryCodec.signing_data(tx.except('TxnSignature'))),
+                           tx['TxnSignature'])).to be false
     end
   end
 
