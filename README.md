@@ -74,6 +74,28 @@ puts result.dig('result', 'meta', 'TransactionResult') # => "tesSUCCESS"
 client.disconnect
 ```
 
+## Requests
+
+Each command has a method that sends the request and returns the response
+rippled sends back, a Hash with the answer under `result`:
+
+```ruby
+lines = client.account_lines(account: wallet.classic_address, ledger_index: 'validated')
+lines.dig('result', 'lines')
+```
+
+`request_all` follows the marker of a paged command and returns every page.
+Every page after the first reads the ledger the first page reports, so the
+pages describe one ledger version:
+
+```ruby
+pages = client.request_all('account_objects', account: wallet.classic_address, ledger_index: 'validated')
+objects = pages.flat_map { |page| page.dig('result', 'account_objects') }
+```
+
+`client.request(command, params)` sends a request without waiting and returns
+its id.
+
 ## Transactions
 
 A transaction can always be a plain Hash, as above. The transaction classes

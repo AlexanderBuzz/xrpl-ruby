@@ -109,6 +109,82 @@ describe XRPL::Client do
 
       expect(responses).to eq([first_page])
     end
+
+    # account_tx reads a range of ledgers; a ledger_index on the next page
+    # would narrow it to one.
+    it 'does not pin the pages to one ledger' do
+      sent = []
+      pages = [{ 'result' => { 'marker' => 'm1', 'ledger_index' => 100 } }, { 'result' => {} }]
+      allow(client).to receive(:request_with_retry) { |_, params, **| sent << params; pages.shift }
+
+      client.account_tx_all(account: 'rAccount', ledger_index_min: -1, ledger_index_max: -1)
+
+      expect(sent.last).to eq(account: 'rAccount', ledger_index_min: -1, ledger_index_max: -1, marker: 'm1')
+    end
+  end
+
+  # A paged read of one ledger's state has to stay on one ledger version;
+  # repeating 'validated' could mix two.
+  describe '#request_all' do
+    def serve(*results)
+      sent = []
+      responses = results.map { |result| { 'result' => result, 'status' => 'success' } }
+      allow(client).to receive(:request_with_retry) do |command, params, **options|
+        sent << [command, params, options]
+        responses.shift
+      end
+      sent
+    end
+
+    it 'reads every page after the first from the ledger the first one reports' do
+      sent = serve({ 'lines' => [1], 'marker' => 'm1', 'ledger_index' => 100 },
+                   { 'lines' => [2], 'marker' => 'm2', 'ledger_index' => 100 },
+                   { 'lines' => [3], 'ledger_index' => 100 })
+
+      pages = client.request_all('account_lines', account: 'rAccount', ledger_index: 'validated')
+
+      expect(pages.map { |page| page['result']['lines'] }).to eq([[1], [2], [3]])
+      expect(sent.map { |_, params, _| params }).to eq([
+        { account: 'rAccount', ledger_index: 'validated' },
+        { account: 'rAccount', ledger_index: 100, marker: 'm1' },
+        { account: 'rAccount', ledger_index: 100, marker: 'm2' }
+      ])
+      expect(sent.map(&:first).uniq).to eq(['account_lines'])
+      expect(sent.first.last).to eq(max_attempts: 3, timeout: 10)
+    end
+
+    it 'keeps a ledger_hash as it is' do
+      sent = serve({ 'marker' => 'm1', 'ledger_index' => 100 }, {})
+
+      client.request_all('account_objects', account: 'rAccount', ledger_hash: 'AB' * 32)
+
+      expect(sent.last[1]).to eq(account: 'rAccount', ledger_hash: 'AB' * 32, marker: 'm1')
+    end
+
+    it 'stays on the open ledger, whose result has no ledger_index' do
+      sent = serve({ 'marker' => 'm1', 'ledger_current_index' => 105 }, {})
+
+      client.request_all('account_lines', account: 'rAccount', ledger_index: 'current')
+
+      expect(sent.last[1]).to eq(account: 'rAccount', ledger_index: 'current', marker: 'm1')
+    end
+
+    it 'stops at the last page, at page_limit and at an error' do
+      serve({ 'marker' => 'm1', 'ledger_index' => 100 }, { 'marker' => 'm2', 'ledger_index' => 100 }, {})
+      expect(client.request_all('ledger_data', page_limit: 2).size).to eq(2)
+
+      allow(client).to receive(:request_with_retry)
+        .and_return({ 'status' => 'error', 'error' => 'actNotFound' })
+      expect(client.request_all('account_lines', account: 'rNobody').size).to eq(1)
+    end
+
+    it 'passes max_attempts and timeout to every page' do
+      sent = serve({ 'marker' => 'm1', 'ledger_index' => 100 }, {})
+
+      client.request_all('account_lines', account: 'rAccount', max_attempts: 5, timeout: 30)
+
+      expect(sent.map(&:last)).to eq([{ max_attempts: 5, timeout: 30 }] * 2)
+    end
   end
 
   describe '#summarize_account_tx' do
@@ -138,22 +214,14 @@ describe XRPL::Client do
   end
 
   describe '#subscribe / #unsubscribe' do
-    it 'delegates subscribe to request with subscribe command' do
-      expect(client).to receive(:request).with('subscribe', streams: ['ledger'])
-      client.subscribe(streams: ['ledger'])
-    end
+    it 'returns the response to subscribe and unsubscribe' do
+      subscribed = { 'id' => 'sub', 'result' => {}, 'status' => 'success' }
+      unsubscribed = { 'id' => 'unsub', 'result' => {}, 'status' => 'success' }
+      expect(client).to receive(:request_with_retry).with('subscribe', { streams: ['ledger'] }).and_return(subscribed)
+      expect(client).to receive(:request_with_retry).with('unsubscribe', { streams: ['ledger'] }).and_return(unsubscribed)
 
-    it 'delegates unsubscribe to request with unsubscribe command' do
-      expect(client).to receive(:request).with('unsubscribe', streams: ['ledger'])
-      client.unsubscribe(streams: ['ledger'])
-    end
-
-    it 'returns delegated request value for both wrappers' do
-      expect(client).to receive(:request).with('subscribe', streams: ['ledger']).and_return('sub-id')
-      expect(client).to receive(:request).with('unsubscribe', streams: ['ledger']).and_return('unsub-id')
-
-      expect(client.subscribe(streams: ['ledger'])).to eq('sub-id')
-      expect(client.unsubscribe(streams: ['ledger'])).to eq('unsub-id')
+      expect(client.subscribe(streams: ['ledger'])).to eq(subscribed)
+      expect(client.unsubscribe(streams: ['ledger'])).to eq(unsubscribed)
     end
   end
 
@@ -229,12 +297,23 @@ describe XRPL::Client do
 
   describe 'Account & Ledger public API wrappers' do
     shared_examples 'request wrapper' do |wrapper_method, command, params|
-      it "delegates ##{wrapper_method} to request with #{command} command and returns its value" do
-        sentinel = "#{wrapper_method}-id"
-        expect(client).to receive(:request).with(command, **params).and_return(sentinel)
+      it "sends #{command} with ##{wrapper_method} and returns the response" do
+        response = { 'id' => "#{command}-id", 'result' => { 'status' => 'success' }, 'status' => 'success' }
+        expect(client).to receive(:request_with_retry).with(command, params).and_return(response)
 
-        expect(client.public_send(wrapper_method, **params)).to eq(sentinel)
+        expect(client.public_send(wrapper_method, **params)).to eq(response)
       end
+    end
+
+    it 'hands the response that arrives for the request back to the caller' do
+      connection = instance_double(Faye::WebSocket::Client)
+      allow(connection).to receive(:send) do |payload|
+        id = JSON.parse(payload)['id']
+        client.send(:handle_message, { 'id' => id, 'result' => { 'lines' => [] }, 'status' => 'success' })
+      end
+      client.instance_variable_set(:@connection, connection)
+
+      expect(client.account_lines(account: 'rAccount')).to include('result' => { 'lines' => [] })
     end
 
     include_examples 'request wrapper', :account_channels, 'account_channels', { account: 'rAccount', destination_account: 'rDest' }
