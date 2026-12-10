@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Definitions follow rippled 3.5.0; the generated models carry the new transaction types and flags and the SmartEscrow fields on `EscrowCreate` and `EscrowFinish`.
+
 ### Fixed
 
 - Signature checks accept only the canonical form of a signature; input that is not a signature returns `false`.

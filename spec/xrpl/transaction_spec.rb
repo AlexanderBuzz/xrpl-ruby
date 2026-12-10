@@ -263,4 +263,30 @@ RSpec.describe XRPL::Transaction do
                                  'RedemptionDate' => 810_000_000)
     end
   end
+
+  describe 'rippled 3.5.0 formats' do
+    it 'gives the escrow transactions the SmartEscrow fields' do
+      create = XRPL::Transaction::EscrowCreate.new(
+        account: 'rBKPS4oLSaV2KVVuHH8EpQqMGgGefGFQs7', destination: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
+        amount: '1000', bytecode: '0061736D01000000', data: 'CAFE'
+      )
+      finish = XRPL::Transaction::EscrowFinish.new(
+        account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', owner: 'rBKPS4oLSaV2KVVuHH8EpQqMGgGefGFQs7',
+        offer_sequence: 7, gas: 100_000
+      )
+
+      expect(create.to_h).to include('Bytecode' => '0061736D01000000', 'Data' => 'CAFE')
+      expect(finish.to_h).to include('Gas' => 100_000)
+    end
+
+    it 'knows the flags of the new types' do
+      update = XRPL::Transaction::ConfidentialMPTHolderKeyUpdate.new(
+        account: 'rBKPS4oLSaV2KVVuHH8EpQqMGgGefGFQs7', flags: 0x00020000,
+        mptoken_issuance_id: '00000004A407AF5856CCF3C42619DAA925813FC955C72983'
+      )
+
+      expect(update.flag_names).to eq(['tfHolderKeyRecovery'])
+      expect(XRPL::Transaction::LoanBrokerSet.new(flags: 0x00010000).flag?('tfLoanBrokerPrivate')).to be true
+    end
+  end
 end
