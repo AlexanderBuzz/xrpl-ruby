@@ -5,10 +5,12 @@ module XRPL
   #
   # rippled charges most transactions the network's base fee, but not all of
   # them: an EscrowFinish pays for the size of its Fulfillment, AccountDelete,
-  # AMMCreate and VaultCreate cost an owner reserve rather than a fee, a Batch
-  # pays for its signatures and its inner transactions, and the confidential MPT transactions
-  # cost ten base fees. Multisigning adds one base fee per signature. The
-  # rules are the ones xrpl.js applies in its autofill.
+  # AMMCreate and LedgerStateFix cost an owner reserve rather than a fee, a
+  # Batch pays for its signatures and its inner transactions, and the
+  # confidential MPT transactions cost ten base fees. Multisigning adds one
+  # base fee per signature. The rules are rippled 3.5.0's (calculateBaseFee of
+  # each transactor); xrpl.js applies the same ones in its autofill, except
+  # that it charges LedgerStateFix the base fee.
   #
   # This module is pure: it takes the base fee and, when a type needs it, a
   # way to get the owner reserve. XRPL::Client wires it to the ledger.
@@ -19,7 +21,7 @@ module XRPL
     MAX_FEE_DROPS = 2_000_000
 
     # Types whose cost is the owner reserve (reserve_inc), not a fee.
-    RESERVE_PRICED = %w[AccountDelete AMMCreate VaultCreate].freeze
+    RESERVE_PRICED = %w[AccountDelete AMMCreate LedgerStateFix].freeze
 
     # rippled's kCONFIDENTIAL_FEE_MULTIPLIER: extra base fees on top of the
     # standard one, so ten in total.
@@ -28,6 +30,7 @@ module XRPL
     CONFIDENTIAL_MPT_TYPES = %w[
       ConfidentialMPTConvert ConfidentialMPTConvertBack ConfidentialMPTSend
       ConfidentialMPTClawback ConfidentialMPTMergeInbox
+      ConfidentialMPTHolderKeyUpdate ConfidentialMPTMirrorUpdate
     ].freeze
 
     module_function

@@ -125,11 +125,12 @@ payment.flag_names                   # => ["tfPartialPayment"]
 
 ### Fees
 
-`autofill` sets the fee the transaction type actually needs, following the
-same rules as xrpl.js: an `EscrowFinish` pays for the size of its
-`Fulfillment`, `AccountDelete`, `AMMCreate` and `VaultCreate` cost the owner
-reserve, a `Batch` pays for its signatures and its inner transactions, and multisigning adds one
-base fee per signature. Ordinary fees are capped at 2 XRP; pass
+`autofill` sets the fee the transaction type actually needs, following
+rippled's rules: an `EscrowFinish` pays for the size of its `Fulfillment`,
+`AccountDelete`, `AMMCreate` and `LedgerStateFix` cost the owner reserve, a
+`Batch` pays for its signatures and its inner transactions, the confidential
+MPT transactions cost ten base fees, and multisigning adds one base fee per
+signature. Ordinary fees are capped at 2 XRP; pass
 `max_fee_drops:` to `Client.new` to change that. The rules are available on
 their own as `XRPL::Fee.calculate`.
 

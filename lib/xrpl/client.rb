@@ -54,7 +54,7 @@ module XRPL
     #   host application's stdout uninvited. Pass e.g. +Logger.new($stdout)+ to opt in.
     # @param max_fee_drops [Integer] cap for the fee autofill computes, so a
     #   spike in the open ledger fee cannot burn an account. Transactions that
-    #   cost an owner reserve (AccountDelete, AMMCreate, VaultCreate) are not
+    #   cost an owner reserve (AccountDelete, AMMCreate, LedgerStateFix) are not
     #   capped.
     def initialize(url, logger: nil, max_fee_drops: Fee::MAX_FEE_DROPS)
       @url = resolve_url(url)
@@ -325,7 +325,7 @@ module XRPL
     # and +LastLedgerSequence+. Existing values are never overwritten.
     #
     # The fee follows the transaction type (see XRPL::Fee): an EscrowFinish
-    # pays for its Fulfillment, AccountDelete, AMMCreate and VaultCreate cost
+    # pays for its Fulfillment, AccountDelete, AMMCreate and LedgerStateFix cost
     # the owner reserve, a Batch pays for its signatures and its inner
     # transactions.
     #
@@ -486,7 +486,7 @@ module XRPL
     end
 
     # The owner reserve (reserve_inc), which AccountDelete, AMMCreate and
-    # VaultCreate cost instead of a fee. There is no sensible default: a
+    # LedgerStateFix cost instead of a fee. There is no sensible default: a
     # guess would be rejected or overpay by orders of magnitude.
     def owner_reserve_drops
       response = request_with_retry('server_state')
