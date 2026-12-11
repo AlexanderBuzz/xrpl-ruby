@@ -5,6 +5,7 @@
 #
 # Run it after the merge of "task: release <version>". It changes nothing
 # unless all of these hold:
+#   - origin pushes to the GitHub repository it fetches from;
 #   - the pull request is merged and titled "task: release <version>";
 #   - its merge commit is on origin/main, its CHANGELOG.md has the heading
 #     "## [<version>] - <date>" and lib/xrpl/version.rb says <version>;
@@ -49,12 +50,33 @@ run() {
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the version must be MAJOR.MINOR.PATCH, not '$version'"
 [[ "$pr" =~ ^[0-9]+$ ]] || fail "the pull request must be a number, not '$pr'"
 
+# Prints owner/name of a GitHub URL in HTTPS or SSH form, or nothing.
+github_repo() {
+  local name
+  name="$(sed -E -e 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)##' -e 's#\.git$##' <<<"$1")"
+  if [[ "$name" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+    printf '%s\n' "$name"
+  fi
+}
+
+lowercase() {
+  tr '[:upper:]' '[:lower:]' <<<"$1"
+}
+
 cd "$(git rev-parse --show-toplevel)"
 # gh works on the repository origin points at, not on its own default, so
 # the checks, the tag push and the release all go to the same repository.
 origin_url="$(git remote get-url origin)"
-repo="$(sed -E -e 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)##' -e 's#\.git$##' <<<"$origin_url")"
-[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "origin ($origin_url) is not a GitHub repository"
+repo="$(github_repo "$origin_url")"
+[[ -n "$repo" ]] || fail "origin ($origin_url) is not a GitHub repository"
+# git pushes to every push URL of origin, remote.origin.pushurl and
+# url.<base>.pushInsteadOf included. A tag pushed anywhere else than the
+# repository checked here never reaches the release.
+push_urls="$(git remote get-url --push --all origin)"
+while IFS= read -r push_url; do
+  [[ "$(lowercase "$(github_repo "$push_url")")" == "$(lowercase "$repo")" ]] \
+    || fail "origin pushes to $push_url, not to $repo, which it fetches from"
+done <<<"$push_urls"
 
 IFS=$'\t' read -r state sha title < <(
   gh pr view "$pr" --repo "$repo" --json state,mergeCommit,title \
@@ -125,7 +147,9 @@ if [[ -z "$local_object" && -z "$remote_object" ]]; then
   run git tag --annotate "$tag" "$sha" --message "xrpl-ruby $version"
 fi
 if [[ -z "$remote_object" ]]; then
-  run git push --no-follow-tags origin "refs/tags/$tag"
+  # The destination is spelled out: a remote.origin.push mapping would
+  # otherwise push the tag under another name.
+  run git push --no-follow-tags origin "refs/tags/$tag:refs/tags/$tag"
 fi
 if $dry_run; then
   echo "Release notes:"
