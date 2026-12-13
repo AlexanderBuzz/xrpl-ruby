@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require_relative '../../../lib/xrpl/client'
+require_relative '../../../lib/xrpl/faucet'
 
 RSpec.describe XRPL::Client, :integration, :network do
   let(:client) { described_class.new(described_class::TESTNET_URL) }
-  # The genesis account is in the first ledger of every network, so a Testnet
-  # reset does not remove it.
-  let(:known_account) { 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh' }
+  # A wallet funded for the run, as in the other integration specs: a fixed
+  # account is gone after a Testnet reset.
+  let(:known_account) { XRPL.fund_wallet(client)[:wallet].classic_address }
 
   before do
     skip 'Set XRPL_NETWORK=1 to run network integration specs' unless ENV['XRPL_NETWORK'] == '1'
