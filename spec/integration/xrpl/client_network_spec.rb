@@ -4,7 +4,9 @@ require_relative '../../../lib/xrpl/client'
 
 RSpec.describe XRPL::Client, :integration, :network do
   let(:client) { described_class.new(described_class::TESTNET_URL) }
-  let(:known_account) { 'rfvvroBArQixuN2z1eLAsZchXwMdo7Ds9A' }
+  # The genesis account is in the first ledger of every network, so a Testnet
+  # reset does not remove it.
+  let(:known_account) { 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh' }
 
   before do
     skip 'Set XRPL_NETWORK=1 to run network integration specs' unless ENV['XRPL_NETWORK'] == '1'
